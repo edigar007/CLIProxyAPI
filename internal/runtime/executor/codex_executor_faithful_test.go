@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
 )
 
 // codexFaithfulTestContext builds a context carrying a gin.Context whose request
@@ -78,7 +78,7 @@ func TestCodexExecutorFaithfulPassthroughForwardsClientRequest(t *testing.T) {
 	}
 
 	// No image_generation tool must be injected.
-	tools := gjson.GetBytes(gotBody, "tools")
+	tools := ojson.GetBytesNoCopy(gotBody, "tools")
 	for _, tool := range tools.Array() {
 		if tool.Get("type").String() == "image_generation" {
 			t.Fatalf("faithful mode must not inject image_generation tool; body=%s", string(gotBody))
@@ -86,10 +86,10 @@ func TestCodexExecutorFaithfulPassthroughForwardsClientRequest(t *testing.T) {
 	}
 
 	// Current Codex fields must be preserved, including canonical client metadata.
-	if gjson.GetBytes(gotBody, "prompt_cache_key").String() != "client-key" {
+	if ojson.GetBytesNoCopy(gotBody, "prompt_cache_key").String() != "client-key" {
 		t.Fatalf("prompt_cache_key should be preserved untouched; body=%s", string(gotBody))
 	}
-	if gjson.GetBytes(gotBody, "reasoning.summary").String() != "detailed" {
+	if ojson.GetBytesNoCopy(gotBody, "reasoning.summary").String() != "detailed" {
 		t.Fatalf("reasoning.summary should be preserved untouched; body=%s", string(gotBody))
 	}
 
@@ -154,7 +154,7 @@ func TestCodexExecutorNonFaithfulStillInjectsImageTool(t *testing.T) {
 
 	// Non-faithful path keeps the existing behavior: image_generation tool injected.
 	found := false
-	for _, tool := range gjson.GetBytes(gotBody, "tools").Array() {
+	for _, tool := range ojson.GetBytesNoCopy(gotBody, "tools").Array() {
 		if tool.Get("type").String() == "image_generation" {
 			found = true
 			break
@@ -332,7 +332,7 @@ func TestBuildCodexWebsocketRequestBodyFaithfulPreservesCurrentEnvelope(t *testi
 func TestBuildCodexWebsocketRequestBodyFaithfulAddsMissingCreateType(t *testing.T) {
 	payload := []byte(`{"model":"gpt-5.6-sol","input":[{"type":"message","role":"user","content":"hello"}],"stream":true}`)
 	got := buildCodexWebsocketRequestBody(payload, true)
-	if gotType := gjson.GetBytes(got, "type").String(); gotType != "response.create" {
+	if gotType := ojson.GetBytesNoCopy(got, "type").String(); gotType != "response.create" {
 		t.Fatalf("faithful websocket type = %q, want response.create; body=%s", gotType, string(got))
 	}
 }

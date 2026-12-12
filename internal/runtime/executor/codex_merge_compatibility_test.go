@@ -6,12 +6,12 @@ import (
 	"io"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
-	"github.com/tidwall/gjson"
 )
 
 func TestCodexWebsocketIdentityConfusePreservesClientView(t *testing.T) {
@@ -31,10 +31,10 @@ func TestCodexWebsocketIdentityConfusePreservesClientView(t *testing.T) {
 	if errPrepare != nil {
 		t.Fatal(errPrepare)
 	}
-	if got := gjson.GetBytes(prepared.clientBody, "prompt_cache_key").String(); got != "client-key" {
+	if got := ojson.GetBytesNoCopy(prepared.clientBody, "prompt_cache_key").String(); got != "client-key" {
 		t.Fatalf("client view changed: prompt_cache_key = %q", got)
 	}
-	upstreamKey := gjson.GetBytes(prepared.upstreamBody, "prompt_cache_key").String()
+	upstreamKey := ojson.GetBytesNoCopy(prepared.upstreamBody, "prompt_cache_key").String()
 	if upstreamKey == "" || upstreamKey == "client-key" {
 		t.Fatalf("upstream identity was not isolated: %q", upstreamKey)
 	}
@@ -75,10 +75,27 @@ func TestCodexIdentityConfuseRunsBeforeFinalPayloadRules(t *testing.T) {
 	if errRead != nil {
 		t.Fatal(errRead)
 	}
-	if got := gjson.GetBytes(wireBody, "prompt_cache_key").String(); got != "configured-key" {
+	if got := ojson.GetBytesNoCopy(wireBody, "prompt_cache_key").String(); got != "configured-key" {
 		t.Fatalf("identity rewrite overrode final payload rule: %q", got)
 	}
 	if !bytes.Equal(wireBody, upstreamBody) {
 		t.Fatal("serialized request differs from the finalized business payload")
+	}
+}
+
+// A faithful request skips built-in injection, but explicit payload rules still apply.
+func TestCodexFaithfulWebsocketAppliesFinalPayloadRules(t *testing.T) {
+	cfg := &config.Config{Payload: config.PayloadConfig{Override: []config.PayloadRule{{Models: []config.PayloadModelRule{{Name: "gpt-6-astra"}}, Params: map[string]any{"prompt_cache_key": "configured-key"}}}}}
+	auth := &cliproxyauth.Auth{ID: "faithful-payload-test", Provider: "codex", Metadata: map[string]any{"codex_faithful": true}}
+	payload := []byte(`{"model":"gpt-6-astra","input":[],"prompt_cache_key":"client-key","tools":[]}`)
+	req := cliproxyexecutor.Request{Model: "gpt-6-astra", Payload: payload}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse}
+	prepared, err := NewCodexWebsocketsExecutor(cfg).prepareCodexWebsocketStream(context.Background(), auth, req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := frameCodexWebsocketRequestBody(prepared.upstreamBody, prepared.faithful)
+	if !prepared.faithful || ojson.GetBytesNoCopy(wire, "prompt_cache_key").String() != "configured-key" || ojson.GetBytesNoCopy(wire, "tools").Raw != "[]" {
+		t.Fatalf("unexpected faithful frame: %s", wire)
 	}
 }
