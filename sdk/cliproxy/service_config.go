@@ -92,6 +92,8 @@ func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
 	switch strings.ToLower(strings.TrimSpace(cfg.Routing.Strategy)) {
 	case "weighted-round-robin", "weightedroundrobin", "wrr":
 		state.strategy = "weighted-round-robin"
+	case "fill-first-weekly":
+		state.strategy = "fill-first-weekly"
 	case "fill-first", "fillfirst", "ff":
 		state.strategy = "fill-first"
 	}
@@ -132,6 +134,8 @@ func newRoutingSelectorWithExisting(state routingRuntimeState, existing coreauth
 		} else {
 			selector = &coreauth.WeightedRoundRobinSelector{}
 		}
+	case "fill-first-weekly":
+		selector = &coreauth.WeeklyFillFirstSelector{}
 	case "fill-first":
 		selector = &coreauth.FillFirstSelector{}
 	default:

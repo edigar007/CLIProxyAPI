@@ -198,7 +198,11 @@ access:
 
 # Routing strategy for selecting credentials when multiple match.
 routing:
-  strategy: "round-robin" # round-robin (default), weighted-round-robin, fill-first
+  strategy: "round-robin" # round-robin (default), weighted-round-robin, fill-first, fill-first-weekly
+  # fill-first-weekly keeps the selected Codex credential until unavailable or exhausted.
+  # Within one priority, prefer remaining weekly quota, then 5-hour quota, then ID.
+  # OAuth and PAT usage is probed in the background. Other strategies do not probe.
+  # quota-refresh-interval: "15m" # minimum 30s
   # weighted-round-robin uses each credential's integer weight (default 1, maximum 1,000,000).
   # Non-positive weights exclude the credential while this strategy is active.
   # Sticky requests (including inherited and LCP bindings) also consume weighted credits
