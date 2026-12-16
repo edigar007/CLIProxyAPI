@@ -1342,7 +1342,11 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 				if coreauth.IsContinuityTerminatedError(errMsg.Error) {
 					return false
 				}
-				if !nativeWebsocketPassthrough || !pinnedAuthAttempted {
+				// A pinned credential can enter cooldown before selection invokes
+				// the auth callback. Apply the same replay safeguards as an upstream 429.
+				pinnedCooldown := !selectedAuthObserved && pinnedAuthID != "" && executionAuthID == pinnedAuthID &&
+					!isPluginExecutorRoute && coreauth.IsPinnedWeeklyCooldown(errMsg.Error)
+				if !nativeWebsocketPassthrough || (!pinnedAuthAttempted && !pinnedCooldown) {
 					return false
 				}
 				isOverload := isResponsesWebsocketOverloadError(errMsg)

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -189,4 +190,10 @@ func (s *WeeklyFillFirstSelector) ForgetAuth(id string) {
 			delete(s.current, p)
 		}
 	}
+}
+
+// IsPinnedWeeklyCooldown reports a pre-dispatch cooldown with an eligible replay target.
+func IsPinnedWeeklyCooldown(err error) bool {
+	var cooldown *modelCooldownError
+	return errors.As(err, &cooldown) && cooldown != nil && cooldown.pinnedWeeklyCooldown
 }

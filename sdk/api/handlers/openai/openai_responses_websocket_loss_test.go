@@ -1923,3 +1923,91 @@ func TestResponsesWebsocketSameSessionLaterCreate429DoesNotReplayAfterDownstream
 		t.Fatalf("authBCreates = %d, want 0 (must not silently replay after downstream commit)", authBCreates.Load())
 	}
 }
+
+func TestResponsesWebsocketWeeklyRecoveredCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		continuation bool
+		allCooling   bool
+	}{
+		{name: "continuation", continuation: true},
+		{name: "full turn"},
+		{name: "all cooling", continuation: true, allCooling: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLossFixture(t, false, func(_ int, c *websocket.Conn, read func() []byte) {
+				for read() != nil {
+					if err := c.WriteMessage(websocket.TextMessage, []byte(lossCompleted)); err != nil {
+						return
+					}
+				}
+			})
+			m := f.base.AuthManager
+			m.SetSelector(&coreauth.WeeklyFillFirstSelector{})
+			setQuota := func(key, used string, at time.Time) {
+				t.Helper()
+				id := "loss-" + key + strings.ReplaceAll(t.Name(), "/", "-")
+				a, ok := m.GetByID(id)
+				if !ok {
+					t.Fatal("missing credential")
+				}
+				a.Quota.ObserveResponseHeadersForProvider("codex", http.Header{
+					"X-Codex-Primary-Window-Minutes":      {"300"},
+					"X-Codex-Primary-Used-Percent":        {used},
+					"X-Codex-Primary-Reset-After-Seconds": {"14469"},
+				}, at)
+				if _, err := m.Register(t.Context(), a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Three alternatives start in cooldown. B is the first to reset.
+			template := m.List()[0]
+			for _, key := range []string{"key-c", "key-d"} {
+				id := "loss-" + key + strings.ReplaceAll(t.Name(), "/", "-")
+				a := template.Clone()
+				a.ID = id
+				a.Attributes["api_key"] = key
+				if _, err := m.Register(t.Context(), a); err != nil {
+					t.Fatal(err)
+				}
+				registry.GetGlobalRegistry().RegisterClient(id, "codex", []*registry.ModelInfo{{ID: "loss-model"}})
+				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
+				setQuota(key, "100", time.Now().Add(-time.Hour))
+			}
+			setQuota("key-b", "100", time.Now().Add(-4*time.Hour))
+			f.create("")
+			f.awaitCompleted()
+			if key, _ := f.authIDs.Load(1); key != "Bearer key-a" {
+				t.Fatal("first turn must use A")
+			}
+			if !tc.allCooling {
+				setQuota("key-b", "0", time.Now())
+			}
+			setQuota("key-a", "100", time.Now())
+			if tc.continuation {
+				f.create(`,"previous_response_id":"r2"`)
+				if tc.allCooling {
+					frame := f.next()
+					seconds := ojson.GetBytesNoCopy(frame, "error.reset_seconds").Int()
+					if ojson.GetBytesNoCopy(frame, "error.code").String() != "model_cooldown" || seconds < 1 || seconds > 69 {
+						t.Fatalf("want earliest pool reset within 69 seconds, got %s", frame)
+					}
+					return
+				}
+				_, frame, err := f.client.ReadMessage()
+				if !websocket.IsCloseError(err, websocket.CloseServiceRestart) {
+					t.Fatalf("want 1012 replay, got %s, %v", frame, err)
+				}
+				if f.creates.Load() != 1 {
+					t.Fatal("continuation sent to a different credential")
+				}
+				return
+			}
+			f.create("")
+			f.awaitCompleted()
+			if key, _ := f.authIDs.Load(2); key != "Bearer key-b" {
+				t.Fatal("full turn must fail over to B")
+			}
+		})
+	}
+}

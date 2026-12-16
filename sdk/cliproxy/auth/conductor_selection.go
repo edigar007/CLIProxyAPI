@@ -3091,13 +3091,18 @@ func (m *Manager) pickNext(ctx context.Context, provider, model string, opts cli
 // HasAlternativeTargetForModel reports whether at least one eligible credential
 // other than excludedAuthID can serve model across providers.
 func (m *Manager) HasAlternativeTargetForModel(ctx context.Context, providers []string, model string, opts cliproxyexecutor.Options, excludedAuthID string) bool {
+	available, _ := m.alternativeTargetForModel(ctx, providers, model, opts, excludedAuthID)
+	return available
+}
+
+func (m *Manager) alternativeTargetForModel(ctx context.Context, providers []string, model string, opts cliproxyexecutor.Options, excludedAuthID string) (bool, error) {
 	if m == nil {
-		return false
+		return false, nil
 	}
 	excludedAuthID = strings.TrimSpace(excludedAuthID)
 	opts = ensureRequestedModelMetadata(opts, model)
 	if m.HomeEnabled() {
-		return m.hasAlternativeHomeTargetForModel(ctx, model, opts, excludedAuthID)
+		return m.hasAlternativeHomeTargetForModel(ctx, model, opts, excludedAuthID), nil
 	}
 	normalized := m.normalizeProviders(providers)
 	providerSet := make(map[string]struct{}, len(normalized))
@@ -3112,7 +3117,7 @@ func (m *Manager) HasAlternativeTargetForModel(ctx context.Context, providers []
 		providerSet[p] = struct{}{}
 	}
 	if len(providerSet) == 0 {
-		return false
+		return false, nil
 	}
 	eligibility := authSelectionEligibilityForRequest(ctx, opts)
 	modelKey := canonicalModelKey(model)
@@ -3148,10 +3153,10 @@ func (m *Manager) HasAlternativeTargetForModel(ctx context.Context, providers []
 		candidates = append(candidates, candidate)
 	}
 	if len(candidates) == 0 {
-		return false
+		return false, nil
 	}
 	available, _, errAvailable := m.availableAuthsForSelector(ctx, m.selector, candidates, "mixed", model, time.Now(), false, opts.Headers)
-	return errAvailable == nil && len(available) > 0
+	return errAvailable == nil && len(available) > 0, errAvailable
 }
 
 func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, model string, opts cliproxyexecutor.Options, tried map[string]struct{}) (*Auth, ProviderExecutor, string, error) {
@@ -3267,6 +3272,16 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		available, selectorAuths, errAvailable = m.availableAuthsForSelector(ctx, selector, candidates, "mixed", model, now, schedulerAcross, opts.Headers)
 		if errAvailable != nil && !canInspectUnavailableAffinity {
 			m.mu.RUnlock()
+			// Only reconsider the pool after a pinned WebSocket selection failed.
+			// Never send a connection-scoped continuation to a different credential.
+			if pinned, ok := errAvailable.(*modelCooldownError); ok && pinnedAuthID != "" && weeklySelector(selector) != nil && cliproxyexecutor.DownstreamWebsocket(ctx) {
+				availableElsewhere, altErr := m.alternativeTargetForModel(ctx, providers, model, opts, pinnedAuthID)
+				if availableElsewhere {
+					pinned.pinnedWeeklyCooldown = true
+				} else if alt, cooling := altErr.(*modelCooldownError); cooling && alt.resetIn < pinned.resetIn {
+					errAvailable = alt
+				}
+			}
 			m.warnLogAuthUnavailable(ctx, providers, model, opts, tried, errAvailable)
 			return nil, nil, "", errAvailable
 		}

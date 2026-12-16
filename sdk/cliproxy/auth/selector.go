@@ -106,12 +106,13 @@ const (
 )
 
 type modelCooldownError struct {
-	model          string
-	resetIn        time.Duration
-	provider       string
-	cause          error
-	claudeCooldown bool
-	claudeSignals  map[string]string
+	pinnedWeeklyCooldown bool
+	model                string
+	resetIn              time.Duration
+	provider             string
+	cause                error
+	claudeCooldown       bool
+	claudeSignals        map[string]string
 }
 
 // NewModelCooldownError creates an error representing model-level cooldown.
